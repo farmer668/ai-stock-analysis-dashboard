@@ -1,180 +1,136 @@
 # AI Stock Analysis Dashboard
 
-## Project Overview
+## 项目简介
 
-AI Stock Analysis Dashboard is a compact full-stack interview project. A user enters a US stock symbol, the React frontend sends it to the Express backend, the backend fetches stock quote data, calls a real LLM to generate `summary`, `sentiment`, and `risk_level`, validates the LLM JSON response, stores the successful analysis in Supabase, and returns the result to the UI.
+AI Stock Analysis Dashboard 是一个用于面试展示的全栈股票分析项目。用户输入美股代码后，React 前端请求 Express 后端；后端通过 Finnhub 获取股票行情，再调用 Groq 真实大模型生成 `summary`、`sentiment` 和 `risk_level`。后端会对 LLM 返回内容执行 `JSON.parse` 和字段校验，校验通过后写入 Supabase，最后由前端展示当前分析结果和历史记录。
 
-## Features
+## 在线访问地址
 
-- Stock quote lookup
-- Real LLM-based analysis
-- Strict JSON parsing and validation
-- Supabase persistence
-- History records
-- React frontend
-- Render deployment ready
+https://ai-stock-analysis-client.onrender.com/
 
-## Tech Stack
+可以直接打开该 URL 使用，不需要本地启动项目。
 
-- Frontend: React + Vite
-- Backend: Node.js + Express
-- Stock data: Finnhub quote API
-- LLM: Groq API
-- Database: Supabase PostgreSQL
-- Deployment: Render
+## 技术栈
 
-## Architecture
+| Layer | Technology |
+| --- | --- |
+| Frontend | React + Vite |
+| Backend | Node.js + Express |
+| Stock Quote API | Finnhub API |
+| LLM Provider | Groq API |
+| Database | Supabase PostgreSQL |
+| Deployment | Render |
+| Version Control | Git + GitHub |
 
-User input symbol  
-→ React frontend  
-→ Express `POST /api/analyze`  
-→ Finnhub quote API  
-→ Groq LLM JSON analysis  
-→ `JSON.parse` and field validation  
-→ Supabase insert  
-→ frontend display and history refresh
+## 系统流程
 
-## API Endpoints
+User Input Stock Symbol  
+→ React Frontend  
+→ Express Backend  
+→ Finnhub Quote API  
+→ Groq LLM Analysis  
+→ JSON.parse + Field Validation  
+→ Supabase Storage  
+→ Frontend Display
 
-### GET `/health`
+## 核心功能
 
-Health check endpoint.
+- 输入股票代码
+- 获取股票行情
+- 调用真实 LLM 分析
+- 强制 LLM 返回 JSON
+- 后端校验 JSON 字段
+- 保存到 Supabase
+- 展示历史记录
+- Render 在线部署
 
-```bash
-curl http://localhost:3000/health
-```
+## Prompt 设计：强制 LLM 返回 JSON
 
-Response:
+后端调用 LLM 时使用严格 Prompt，要求模型只返回 JSON：
 
-```json
-{ "status": "ok" }
-```
+```text
+You are a financial analysis assistant.
 
-### GET `/api/quote/:symbol`
+Analyze the following stock quote data and return ONLY valid JSON.
 
-Fetches quote data for a US stock symbol.
+Do not include markdown.
+Do not include explanations.
+Do not include code fences.
+Do not include any text before or after the JSON.
 
-```bash
-curl http://localhost:3000/api/quote/AAPL
-```
+The JSON schema must be exactly:
 
-Example response:
-
-```json
 {
-  "symbol": "AAPL",
-  "price": 300.23,
-  "change": 2.02,
-  "change_percent": 0.6774,
-  "raw_quote": {
-      "source": "finnhub",
-      "c": 300.23,
-      "d": 2.02,
-      "dp": 0.6774,
-      "h": 303.2,
-      "l": 296.52,
-      "o": 297.9,
-      "pc": 298.21
-  }
+  "summary": "string",
+  "sentiment": "Bullish | Neutral | Bearish",
+  "risk_level": "Low | Medium | High"
+}
+
+Stock symbol: {{symbol}}
+
+Quote data:
+{{quote_json}}
+
+Rules:
+- summary should be concise, within 80 words.
+- sentiment must be exactly one of: Bullish, Neutral, Bearish.
+- risk_level must be exactly one of: Low, Medium, High.
+- If data is insufficient, use Neutral sentiment and Medium risk_level.
+```
+
+该 Prompt 明确要求模型只返回 JSON，并禁止 markdown、解释文字和代码块，避免后端 `JSON.parse` 失败。同时，Prompt 限制 `sentiment` 只能是 `Bullish` / `Neutral` / `Bearish`，`risk_level` 只能是 `Low` / `Medium` / `High`。
+
+模型输出不能被完全信任，所以后端仍会继续做 `JSON.parse` 和字段校验。
+
+## 后端 JSON 校验逻辑
+
+```js
+const allowedSentiments = ["Bullish", "Neutral", "Bearish"];
+const allowedRiskLevels = ["Low", "Medium", "High"];
+
+const analysis = JSON.parse(rawContent);
+
+if (typeof analysis.summary !== "string") {
+  throw new Error("LLM returned invalid summary.");
+}
+
+if (!allowedSentiments.includes(analysis.sentiment)) {
+  throw new Error("LLM returned invalid sentiment.");
+}
+
+if (!allowedRiskLevels.includes(analysis.risk_level)) {
+  throw new Error("LLM returned invalid risk_level.");
 }
 ```
 
-### POST `/api/analyze`
+## API 接口
 
-Fetches Finnhub quote data, calls Groq, validates the JSON analysis, saves it to Supabase, and returns the current analysis.
+- `GET /health`
+- `GET /api/quote/:symbol`
+- `POST /api/analyze`
+- `GET /api/analyses`
 
-PowerShell test:
-
-```powershell
-$body = @{ symbol = "AAPL" } | ConvertTo-Json -Compress
-
-Invoke-RestMethod `
-  -Uri "http://localhost:3000/api/analyze" `
-  -Method POST `
-  -ContentType "application/json" `
-  -Body $body | ConvertTo-Json -Depth 10
-```
-
-Example response:
+`POST /api/analyze` 返回格式示例：
 
 ```json
 {
   "symbol": "AAPL",
   "quote": {
     "symbol": "AAPL",
-    "price": 300.23,
-    "change": 2.02,
-    "change_percent": 0.6774,
-    "raw_quote": {}
+    "price": 297.48,
+    "change": -2.75,
+    "change_percent": -0.916
   },
   "analysis": {
-    "summary": "Apple stock price is increasing.",
-    "sentiment": "Bullish",
-    "risk_level": "Low"
+    "summary": "...",
+    "sentiment": "Bearish",
+    "risk_level": "Medium"
   },
   "saved": true
 }
 ```
 
-### GET `/api/analyses`
-
-Returns the latest 20 saved analysis records, ordered by `created_at` descending.
-
-```powershell
-Invoke-RestMethod `
-  -Uri "http://localhost:3000/api/analyses" `
-  -Method GET | ConvertTo-Json -Depth 10
-```
-
-Returned fields:
-
-```text
-id, symbol, price, change, change_percent, summary, sentiment, risk_level, raw_quote, created_at
-```
-
-## Environment Variables
-
-Do not commit `.env` files. Never expose backend secrets to the frontend.
-
-### Server
-
-Create `server/.env`:
-
-```env
-PORT=3000
-FINNHUB_API_KEY=your_finnhub_api_key
-GROQ_API_KEY=your_groq_api_key
-GROQ_MODEL=llama-3.1-8b-instant
-SUPABASE_URL=your_supabase_url
-SUPABASE_SERVICE_ROLE_KEY=your_supabase_secret_key
-CLIENT_ORIGIN=http://localhost:5173
-
-# Optional local proxy for restricted networks
-HTTP_PROXY=http://127.0.0.1:10090
-HTTPS_PROXY=http://127.0.0.1:10090
-```
-
-Notes:
-
-- `FINNHUB_API_KEY` must only be stored on the server.
-- `GROQ_API_KEY` must only be stored on the server.
-- `SUPABASE_SERVICE_ROLE_KEY` must only be stored on the server.
-- `CLIENT_ORIGIN` controls which frontend origin can call the backend. If it is not set locally, the backend defaults to `http://localhost:5173`.
-- `HTTP_PROXY` / `HTTPS_PROXY` are optional and only needed in restricted local network environments.
-
-### Client
-
-Create `client/.env`:
-
-```env
-VITE_API_BASE_URL=http://localhost:3000
-```
-
-`VITE_API_BASE_URL` can be stored in the client because it is only the public backend URL.
-
-## Supabase Setup
-
-Create the `stock_analyses` table in Supabase SQL Editor:
+## Supabase 表结构
 
 ```sql
 create table stock_analyses (
@@ -191,39 +147,64 @@ create table stock_analyses (
 );
 ```
 
-The backend writes analysis records with the Supabase service role key. The frontend never receives the service role key.
+## 环境变量
 
-## Prompt Design: Force LLM to Return JSON
+Server:
 
-The backend uses a strict Groq chat prompt:
-
-- The system message says the model must return only valid JSON.
-- The prompt forbids markdown, code fences, explanations, and extra text before or after JSON.
-- The user message includes the stock symbol and Finnhub quote JSON.
-- `temperature` is set to `0`.
-- The request attempts to use `response_format: { "type": "json_object" }`.
-
-Target JSON:
-
-```json
-{
-  "summary": "string",
-  "sentiment": "Bullish | Neutral | Bearish",
-  "risk_level": "Low | Medium | High"
-}
+```env
+PORT=3000
+FINNHUB_API_KEY=your_finnhub_api_key
+GROQ_API_KEY=your_groq_api_key
+GROQ_MODEL=llama-3.1-8b-instant
+SUPABASE_URL=your_supabase_url
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_secret_key
+CLIENT_ORIGIN=https://ai-stock-analysis-client.onrender.com
 ```
 
-The backend still treats the model as untrusted output:
+Client:
 
-1. It optionally strips markdown code fences.
-2. It calls `JSON.parse`.
-3. It validates that `summary` is a string.
-4. It validates `sentiment` is exactly `Bullish`, `Neutral`, or `Bearish`.
-5. It validates `risk_level` is exactly `Low`, `Medium`, or `High`.
+```env
+VITE_API_BASE_URL=https://ai-stock-analysis-server.onrender.com
+```
 
-## Local Development
+## Debug 记录
 
-### Server
+### Debug: Render 上 Stooq 请求超时
+
+Problem:
+本地使用 Stooq CSV 可以获取股票行情，但部署到 Render 后，`GET /api/quote/AAPL` 返回 502。
+
+Render Logs:
+
+```text
+ConnectTimeoutError
+UND_ERR_CONNECT_TIMEOUT
+```
+
+请求 `https://stooq.com` 和 `https://stooq.pl` 都超时。
+
+Reason:
+本地网络可以访问 Stooq，但 Render 云端出口访问 Stooq 不稳定，因此该免费 CSV 数据源不适合作为线上依赖。
+
+Solution:
+将股票行情数据源从 Stooq 切换为正式的 Finnhub Quote API。后端通过 `FINNHUB_API_KEY` 调用：
+
+```text
+https://finnhub.io/api/v1/quote?symbol=AAPL&token=FINNHUB_API_KEY
+```
+
+切换后，Render 线上环境可以正常获取行情，完整链路变为：
+
+Frontend  
+→ Render Backend  
+→ Finnhub  
+→ Groq LLM  
+→ Supabase  
+→ Frontend Display
+
+## 本地运行
+
+Backend:
 
 ```bash
 cd server
@@ -231,13 +212,7 @@ npm install
 npm run dev
 ```
 
-The backend runs on:
-
-```text
-http://localhost:3000
-```
-
-### Client
+Frontend:
 
 ```bash
 cd client
@@ -245,156 +220,16 @@ npm install
 npm run dev
 ```
 
-The frontend runs on:
+## Render 部署说明
 
-```text
-http://localhost:5173
-```
-
-By default, the frontend calls:
-
-```text
-http://localhost:3000
-```
-
-## Render Deployment
-
-### Backend: Render Web Service
-
-Recommended settings:
+Backend Web Service:
 
 - Root Directory: `server`
 - Build Command: `npm install`
 - Start Command: `npm start`
 
-Environment variables:
-
-```env
-GROQ_API_KEY=your_groq_api_key
-FINNHUB_API_KEY=your_finnhub_api_key
-GROQ_MODEL=llama-3.1-8b-instant
-SUPABASE_URL=your_supabase_url
-SUPABASE_SERVICE_ROLE_KEY=your_supabase_secret_key
-CLIENT_ORIGIN=https://your-frontend.onrender.com
-```
-
-Only add `HTTP_PROXY` / `HTTPS_PROXY` on Render if your deployment environment actually requires a proxy.
-
-### Frontend: Render Static Site
-
-Recommended settings:
+Frontend Static Site:
 
 - Root Directory: `client`
 - Build Command: `npm install && npm run build`
 - Publish Directory: `dist`
-
-Environment variable:
-
-```env
-VITE_API_BASE_URL=https://your-backend.onrender.com
-```
-
-After deployment:
-
-- Set backend `CLIENT_ORIGIN` to the frontend Render domain.
-- Set frontend `VITE_API_BASE_URL` to the backend Render domain.
-
-## Debug Notes
-
-### Debug 1: Yahoo Finance 403
-
-Problem: Yahoo Finance returned `403 Forbidden`.
-
-Cause: The unofficial Yahoo Finance endpoint can be affected by region, request headers, and anti-bot behavior.
-
-Solution: Switched away from Yahoo Finance.
-
-### Debug 2: Node.js Fetch Cannot Access Gemini
-
-Problem: PowerShell `curl` could access `generativelanguage.googleapis.com`, but Node.js `fetch` timed out.
-
-Cause: Node.js `fetch` does not automatically use the system proxy.
-
-Solution: Added optional `HTTP_PROXY` / `HTTPS_PROXY` support and configured an `undici` `ProxyAgent` global dispatcher.
-
-### Debug 3: Gemini 429 Quota Exceeded
-
-Problem: Gemini returned `429 RESOURCE_EXHAUSTED`.
-
-Cause: Free-tier quota or rate limit was unavailable for the current key/model.
-
-Solution: Switched to Groq as the real LLM provider.
-
-### Debug 4: Groq Network / 403 Issues
-
-Problem: Groq could fail with `fetch failed`, `ECONNRESET`, or `403`.
-
-Checklist:
-
-- Verify the proxy node can access `https://api.groq.com`.
-- Verify `Authorization: Bearer ${GROQ_API_KEY}` is present.
-- Verify `GROQ_API_KEY` is loaded from `server/.env`.
-- Verify `GROQ_MODEL` is valid.
-- Check backend logs for Groq status, status text, and response body.
-
-Solution: Fixed proxy configuration and request headers, and confirmed `GROQ_API_KEY` is only read on the server.
-
-### Debug 5: LLM Invalid JSON / Invalid Summary
-
-Problem: The model returned content that did not satisfy the required `summary`, `sentiment`, and `risk_level` schema.
-
-Solution:
-
-- Strengthened the Groq prompt.
-- Set `temperature` to `0`.
-- Added `response_format: { "type": "json_object" }`.
-- Strip markdown code fences if present.
-- Always run `JSON.parse`.
-- Validate field types and enum values.
-- Return `raw_preview` or `raw_analysis` during debugging.
-
-### Debug 6: Supabase Insert / History Query
-
-Problem: Supabase writes or history reads can fail if the key or schema is wrong.
-
-Checklist:
-
-- `SUPABASE_URL` is set.
-- `SUPABASE_SERVICE_ROLE_KEY` is set on the server only.
-- `stock_analyses` table exists.
-- Column names match the README SQL.
-
-Solution: Use server-side service role key to write `stock_analyses`, then verify persistence with `GET /api/analyses`.
-
-### Debug 7: Render Stooq Timeout
-
-Problem: After deploying to Render, quote requests to Stooq failed with `ConnectTimeoutError` / `UND_ERR_CONNECT_TIMEOUT` for both `https://stooq.com` and `https://stooq.pl`.
-
-Cause: Render's outbound network path to Stooq was not stable enough for production use.
-
-Solution: Switched stock quote data from Stooq to the official Finnhub quote API:
-
-```text
-https://finnhub.io/api/v1/quote?symbol=AAPL&token=...
-```
-
-The backend reads `FINNHUB_API_KEY` from server environment variables and never exposes it to the frontend.
-
-### Extra Debug: PowerShell JSON Body
-
-Problem: PowerShell multiline commands or `curl` quoting can produce invalid JSON bodies.
-
-Solution: Build the request body with PowerShell and pass the variable:
-
-```powershell
-$body = @{ symbol = "AAPL" } | ConvertTo-Json -Compress
-```
-
-## Screenshots
-
-Placeholders:
-
-- Frontend dashboard screenshot
-- Analyze result screenshot
-- Supabase table screenshot
-- Render deployment screenshot
