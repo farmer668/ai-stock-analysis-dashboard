@@ -32,6 +32,11 @@ app.use(
 );
 app.use(express.json());
 
+app.use((req, res, next) => {
+  console.log(`[REQUEST] ${req.method} ${req.originalUrl} origin=${req.headers.origin || 'none'}`);
+  next();
+});
+
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
 });
@@ -42,6 +47,7 @@ app.get('/api/quote', (req, res) => {
 
 app.get('/api/quote/:symbol', async (req, res, next) => {
   const symbol = normalizeSymbol(req.params.symbol ?? '');
+  console.log('[QUOTE] requested symbol:', symbol);
 
   if (!symbol) {
     return res.status(400).json({ error: 'Stock symbol is required.' });
@@ -98,6 +104,13 @@ app.use((error, req, res, next) => {
   }
 
   if (error instanceof QuoteError) {
+    if (error.details) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        details: error.details,
+      });
+    }
+
     return res.status(error.statusCode).json({ error: error.message });
   }
 

@@ -374,6 +374,37 @@ Problem: Stooq history pages may return a captcha page instead of the historical
 
 Solution: Prefer the history page when available; fallback to Stooq CSV quote data. In fallback mode, `previous.close` is available but `previous.date` may be `null`.
 
+### Extra Debug: Render Stooq Quote Failure
+
+Problem: On Render, `GET /api/quote/AAPL` returned a generic Stooq quote error, but logs did not show whether the request reached Express, whether Stooq failed, or whether parsing failed.
+
+Debug logging added:
+
+```text
+[REQUEST] GET /api/quote/AAPL origin=none
+[QUOTE] requested symbol: AAPL
+[STOOQ] request url: ...
+[STOOQ] status: ...
+[STOOQ] body preview: ...
+[STOOQ] fetch failed: ...
+[STOOQ] parse failed: ...
+```
+
+Stooq request headers were changed to look more like a normal browser/client request:
+
+```text
+User-Agent: Mozilla/5.0
+Accept: text/csv,*/*
+Accept-Language: en-US,en;q=0.9
+```
+
+Resolution:
+
+- First try `https://stooq.com/q/d/l/?s={symbol}.us&i=d`
+- If it fails, try `https://stooq.pl/q/d/l/?s={symbol}.us&i=d`
+- If both historical CSV download endpoints are blocked or require apikey, fallback to the existing Stooq quote CSV endpoint
+- Return clear `details` in API errors so Render responses are actionable
+
 ### Extra Debug: PowerShell JSON Body
 
 Problem: PowerShell multiline commands or `curl` quoting can produce invalid JSON bodies.
