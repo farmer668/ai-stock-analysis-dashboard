@@ -18,7 +18,7 @@ AI Stock Analysis Dashboard is a compact full-stack interview project. A user en
 
 - Frontend: React + Vite
 - Backend: Node.js + Express
-- Stock data: Stooq CSV API / Stooq market data endpoints
+- Stock data: Finnhub quote API
 - LLM: Groq API
 - Database: Supabase PostgreSQL
 - Deployment: Render
@@ -28,7 +28,7 @@ AI Stock Analysis Dashboard is a compact full-stack interview project. A user en
 User input symbol  
 → React frontend  
 → Express `POST /api/analyze`  
-→ Stooq quote API  
+→ Finnhub quote API  
 → Groq LLM JSON analysis  
 → `JSON.parse` and field validation  
 → Supabase insert  
@@ -67,26 +67,21 @@ Example response:
   "change": 2.02,
   "change_percent": 0.6774,
   "raw_quote": {
-    "source": "stooq",
-    "latest": {
-      "date": "2026-05-15",
-      "open": 297.9,
-      "high": 303.2,
-      "low": 296.52,
-      "close": 300.23,
-      "volume": 54862836
-    },
-    "previous": {
-      "date": null,
-      "close": 298.21
-    }
+      "source": "finnhub",
+      "c": 300.23,
+      "d": 2.02,
+      "dp": 0.6774,
+      "h": 303.2,
+      "l": 296.52,
+      "o": 297.9,
+      "pc": 298.21
   }
 }
 ```
 
 ### POST `/api/analyze`
 
-Fetches quote data, calls Groq, validates the JSON analysis, saves it to Supabase, and returns the current analysis.
+Fetches Finnhub quote data, calls Groq, validates the JSON analysis, saves it to Supabase, and returns the current analysis.
 
 PowerShell test:
 
@@ -147,6 +142,7 @@ Create `server/.env`:
 
 ```env
 PORT=3000
+FINNHUB_API_KEY=your_finnhub_api_key
 GROQ_API_KEY=your_groq_api_key
 GROQ_MODEL=llama-3.1-8b-instant
 SUPABASE_URL=your_supabase_url
@@ -160,6 +156,7 @@ HTTPS_PROXY=http://127.0.0.1:10090
 
 Notes:
 
+- `FINNHUB_API_KEY` must only be stored on the server.
 - `GROQ_API_KEY` must only be stored on the server.
 - `SUPABASE_SERVICE_ROLE_KEY` must only be stored on the server.
 - `CLIENT_ORIGIN` controls which frontend origin can call the backend. If it is not set locally, the backend defaults to `http://localhost:5173`.
@@ -202,7 +199,7 @@ The backend uses a strict Groq chat prompt:
 
 - The system message says the model must return only valid JSON.
 - The prompt forbids markdown, code fences, explanations, and extra text before or after JSON.
-- The user message includes the stock symbol and quote JSON.
+- The user message includes the stock symbol and Finnhub quote JSON.
 - `temperature` is set to `0`.
 - The request attempts to use `response_format: { "type": "json_object" }`.
 
@@ -274,6 +271,7 @@ Environment variables:
 
 ```env
 GROQ_API_KEY=your_groq_api_key
+FINNHUB_API_KEY=your_finnhub_api_key
 GROQ_MODEL=llama-3.1-8b-instant
 SUPABASE_URL=your_supabase_url
 SUPABASE_SERVICE_ROLE_KEY=your_supabase_secret_key
@@ -309,7 +307,7 @@ Problem: Yahoo Finance returned `403 Forbidden`.
 
 Cause: The unofficial Yahoo Finance endpoint can be affected by region, request headers, and anti-bot behavior.
 
-Solution: Switched quote retrieval to Stooq market data.
+Solution: Switched away from Yahoo Finance.
 
 ### Debug 2: Node.js Fetch Cannot Access Gemini
 
@@ -368,42 +366,19 @@ Checklist:
 
 Solution: Use server-side service role key to write `stock_analyses`, then verify persistence with `GET /api/analyses`.
 
-### Extra Debug: Stooq Captcha / Previous Date
+### Debug 7: Render Stooq Timeout
 
-Problem: Stooq history pages may return a captcha page instead of the historical table.
+Problem: After deploying to Render, quote requests to Stooq failed with `ConnectTimeoutError` / `UND_ERR_CONNECT_TIMEOUT` for both `https://stooq.com` and `https://stooq.pl`.
 
-Solution: Prefer the history page when available; fallback to Stooq CSV quote data. In fallback mode, `previous.close` is available but `previous.date` may be `null`.
+Cause: Render's outbound network path to Stooq was not stable enough for production use.
 
-### Extra Debug: Render Stooq Quote Failure
-
-Problem: On Render, `GET /api/quote/AAPL` returned a generic Stooq quote error, but logs did not show whether the request reached Express, whether Stooq failed, or whether parsing failed.
-
-Debug logging added:
+Solution: Switched stock quote data from Stooq to the official Finnhub quote API:
 
 ```text
-[REQUEST] GET /api/quote/AAPL origin=none
-[QUOTE] requested symbol: AAPL
-[STOOQ] request url: ...
-[STOOQ] status: ...
-[STOOQ] body preview: ...
-[STOOQ] fetch failed: ...
-[STOOQ] parse failed: ...
+https://finnhub.io/api/v1/quote?symbol=AAPL&token=...
 ```
 
-Stooq request headers were changed to look more like a normal browser/client request:
-
-```text
-User-Agent: Mozilla/5.0
-Accept: text/csv,*/*
-Accept-Language: en-US,en;q=0.9
-```
-
-Resolution:
-
-- First try `https://stooq.com/q/d/l/?s={symbol}.us&i=d`
-- If it fails, try `https://stooq.pl/q/d/l/?s={symbol}.us&i=d`
-- If both historical CSV download endpoints are blocked or require apikey, fallback to the existing Stooq quote CSV endpoint
-- Return clear `details` in API errors so Render responses are actionable
+The backend reads `FINNHUB_API_KEY` from server environment variables and never exposes it to the frontend.
 
 ### Extra Debug: PowerShell JSON Body
 
